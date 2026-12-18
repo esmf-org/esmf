@@ -13,7 +13,9 @@ program ESMX_App
 
   use ESMF
   use NUOPC
-  use ESMX_Driver, only: driverSS => SetServices, HConfigCreateFoundNode
+  use ESMX_Driver, only: &
+    driverSV => SetVM, &
+    driverSS => SetServices
 
   implicit none
 
@@ -21,11 +23,14 @@ program ESMX_App
   type(ESMF_GridComp)       :: driver
   type(ESMF_HConfig)        :: hconfig, hconfigNode
   character(:), allocatable :: configKey(:)
-  character(:), allocatable :: valueString
-  logical                   :: isFlag, logFlush
+  character(:), allocatable :: valueString, fname
+  logical                   :: isFlag, isFlag2, logFlush
   type(ESMF_Time)           :: startTime, stopTime
   type(ESMF_TimeInterval)   :: timeStep
   type(ESMF_Clock)          :: clock
+  integer, allocatable      :: petList(:), devList(:)
+  integer                   :: ompNumThreads
+  type(ESMF_Info)           :: info
 
   ! Initialize ESMF
   configKey = ["ESMX", "App "]
@@ -36,8 +41,43 @@ program ESMX_App
     line=__LINE__, file=FILENAME)) &
     call ESMF_Finalize(endflag=ESMF_END_ABORT)
 
+# if 0
+!TODO: Keeping disabled for now to simplify work that extends ESMX options.
+
+  ! Validate hconfig against ESMX controlled key vocabulary
+  hconfigNode = ESMF_HConfigCreateAt(hconfig, keyString="ESMX", &
+    foundFlag=isFlag, rc=rc)
+  if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+    line=__LINE__, file=FILENAME)) &
+    call ESMF_Finalize(endflag=ESMF_END_ABORT)
+  if (.not.isFlag) then
+    call ESMF_LogSetError(ESMF_RC_ARG_INCOMP, &
+      msg="Must provide settings for: "//configKey(1)//":"//configKey(2), &
+      line=__LINE__, file=FILENAME, rcToReturn=rc)
+    call ESMF_Finalize(endflag=ESMF_END_ABORT)
+  endif
+  isFlag = ESMF_HConfigValidateMapKeys(hconfigNode, &
+    vocabulary=["App        ", & ! ESMX
+                "Driver     ", & ! ESMX
+                "Components "  & ! ESMX
+                ], badKey=valueString, rc=rc)
+  if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+    line=__LINE__, file=FILENAME)) &
+    call ESMF_Finalize(endflag=ESMF_END_ABORT)
+  if (.not.isFlag) then
+    call ESMF_LogSetError(ESMF_RC_ARG_WRONG, &
+      msg="An invalid key was found in config under ESMX (maybe a typo?): "//valueString, &
+      line=__LINE__, file=FILENAME, rcToReturn=rc)
+    call ESMF_Finalize(endflag=ESMF_END_ABORT)
+  endif
+  call ESMF_HConfigDestroy(hconfigNode, rc=rc)
+  if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+    line=__LINE__, file=FILENAME)) &
+    call ESMF_Finalize(endflag=ESMF_END_ABORT)
+#endif
+
   ! Find hconfigNode that holds app level settings according to configKey
-  hconfigNode = HConfigCreateFoundNode(hconfig, configKey=configKey, &
+  hconfigNode = ESMF_HConfigCreateAt(hconfig, keyStringList=configKey, &
     foundFlag=isFlag, rc=rc)
   if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
     line=__LINE__, file=FILENAME)) &
@@ -137,21 +177,6 @@ program ESMX_App
       call ESMF_Finalize(endflag=ESMF_END_ABORT)
   endif
 
-  ! Create esmx driver
-  driver = ESMF_GridCompCreate(name="ESMX_Driver", hconfig=hconfig, rc=rc)
-  if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
-    line=__LINE__, file=FILENAME)) &
-    call ESMF_Finalize(endflag=ESMF_END_ABORT)
-
-  ! SetServices esmx driver
-  call ESMF_GridCompSetServices(driver, driverSS, userRc=urc, rc=rc)
-  if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
-    line=__LINE__, file=FILENAME)) &
-    call ESMF_Finalize(endflag=ESMF_END_ABORT)
-  if (ESMF_LogFoundError(rcToCheck=urc, msg=ESMF_LOGERR_PASSTHRU, &
-    line=__LINE__, file=FILENAME)) &
-    call ESMF_Finalize(endflag=ESMF_END_ABORT)
-
   ! Set run clock
   valueString = ESMF_HConfigAsString(hconfigNode, keyString="startTime", rc=rc)
   if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
@@ -185,9 +210,163 @@ program ESMX_App
     line=__LINE__, file=FILENAME)) &
     call ESMF_Finalize(endflag=ESMF_END_ABORT)
 
+  ! set up petList
+  configKey = ["ESMX   ", "Driver ", "petList"]
+  hconfigNode = ESMF_HConfigCreateAt(hconfig, keyStringList=configKey, &
+    foundFlag=isFlag, rc=rc)
+  if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+    line=__LINE__, file=FILENAME)) &
+    call ESMF_Finalize(endflag=ESMF_END_ABORT)
+  if (isFlag) then
+    call NUOPC_IngestPetList(petList, hconfigNode, rc=rc)
+    if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+      line=__LINE__, file=FILENAME)) &
+      call ESMF_Finalize(endflag=ESMF_END_ABORT)
+    call ESMF_HConfigDestroy(hconfigNode, rc=rc)
+    if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+      line=__LINE__, file=FILENAME)) &
+      call ESMF_Finalize(endflag=ESMF_END_ABORT)
+  else
+    allocate(petList(0))
+  endif
+
+  ! set up devList
+  configKey = ["ESMX   ", "Driver ", "devList"]
+  hconfigNode = ESMF_HConfigCreateAt(hconfig, keyStringList=configKey, &
+    foundFlag=isFlag, rc=rc)
+  if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+    line=__LINE__, file=FILENAME)) &
+    call ESMF_Finalize(endflag=ESMF_END_ABORT)
+  if (isFlag) then
+    call NUOPC_IngestPetList(devList, hconfigNode, rc=rc)
+    if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+      line=__LINE__, file=FILENAME)) &
+      call ESMF_Finalize(endflag=ESMF_END_ABORT)
+    call ESMF_HConfigDestroy(hconfigNode, rc=rc)
+    if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+      line=__LINE__, file=FILENAME)) &
+      call ESMF_Finalize(endflag=ESMF_END_ABORT)
+  else
+    allocate(devList(0))
+  endif
+
+  ! Create esmx driver
+  driver = ESMF_GridCompCreate(name="ESMX_Driver", hconfig=hconfig, &
+    petList=petList, devList=devList, rc=rc)
+  if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+    line=__LINE__, file=FILENAME)) &
+    call ESMF_Finalize(endflag=ESMF_END_ABORT)
+
+  ! Access the info object
+  call ESMF_InfoGetFromHost(driver, info=info, rc=rc)
+  if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+    line=__LINE__, file=FILENAME)) &
+    call ESMF_Finalize(endflag=ESMF_END_ABORT)
+
+  ! Set OpenMP hints on info
+  configKey = ["ESMX         ", "Driver       ", "ompNumThreads"]
+  hconfigNode = ESMF_HConfigCreateAt(hconfig, keyStringList=configKey, &
+    foundFlag=isFlag, rc=rc)
+  if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+    line=__LINE__, file=FILENAME)) &
+    call ESMF_Finalize(endflag=ESMF_END_ABORT)
+  if (isFlag) then
+    ompNumThreads = ESMF_HConfigAsI4(hconfigNode, rc=rc)
+    if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+      line=__LINE__, file=FILENAME)) &
+      call ESMF_Finalize(endflag=ESMF_END_ABORT)
+    call ESMF_InfoSet(info, key="/NUOPC/Hint/PePerPet/MaxCount", &
+      value=ompNumThreads, rc=rc)
+    if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+      line=__LINE__, file=FILENAME)) &
+      call ESMF_Finalize(endflag=ESMF_END_ABORT)
+    call ESMF_HConfigDestroy(hconfigNode, rc=rc)
+    if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+      line=__LINE__, file=FILENAME)) &
+      call ESMF_Finalize(endflag=ESMF_END_ABORT)
+  endif
+
+  ! Set stdout redirect hints on info
+  configKey = ["ESMX  ", "Driver", "stdout"]
+  hconfigNode = ESMF_HConfigCreateAt(hconfig, keyStringList=configKey, &
+    foundFlag=isFlag, rc=rc)
+  if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+    line=__LINE__, file=FILENAME)) &
+    call ESMF_Finalize(endflag=ESMF_END_ABORT)
+  if (isFlag) then
+    isFlag2 = ESMF_HConfigIsDefined(hconfigNode, keyString="filename", rc=rc)
+    if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+      line=__LINE__, file=FILENAME)) &
+      call ESMF_Finalize(endflag=ESMF_END_ABORT)
+    if (isFlag2) then
+      fname = ESMF_HConfigAsString(hconfigNode, keyString="filename", &
+        rc=rc)
+      if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+        line=__LINE__, file=FILENAME)) &
+        call ESMF_Finalize(endflag=ESMF_END_ABORT)
+      call ESMF_InfoSet(info, key="/NUOPC/Hint/stdout/filename", &
+        value=fname, rc=rc)
+      if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+        line=__LINE__, file=FILENAME)) &
+        call ESMF_Finalize(endflag=ESMF_END_ABORT)
+    endif
+    call ESMF_HConfigDestroy(hconfigNode, rc=rc)
+    if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+      line=__LINE__, file=FILENAME)) &
+      call ESMF_Finalize(endflag=ESMF_END_ABORT)
+  endif
+
+  ! Set stderr redirect hints in info
+  configKey = ["ESMX  ", "Driver", "stderr"]
+  hconfigNode = ESMF_HConfigCreateAt(hconfig, keyStringList=configKey, &
+    foundFlag=isFlag, rc=rc)
+  if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+    line=__LINE__, file=FILENAME)) &
+    call ESMF_Finalize(endflag=ESMF_END_ABORT)
+  if (isFlag) then
+    isFlag2 = ESMF_HConfigIsDefined(hconfigNode, keyString="filename", rc=rc)
+    if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+      line=__LINE__, file=FILENAME)) &
+      call ESMF_Finalize(endflag=ESMF_END_ABORT)
+    if (isFlag2) then
+      fname = ESMF_HConfigAsString(hconfigNode, keyString="filename", &
+        rc=rc)
+      if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+        line=__LINE__, file=FILENAME)) &
+        call ESMF_Finalize(endflag=ESMF_END_ABORT)
+      call ESMF_InfoSet(info, key="/NUOPC/Hint/stderr/filename", &
+        value=fname, rc=rc)
+      if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+        line=__LINE__, file=FILENAME)) &
+        call ESMF_Finalize(endflag=ESMF_END_ABORT)
+    endif
+    call ESMF_HConfigDestroy(hconfigNode, rc=rc)
+    if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+      line=__LINE__, file=FILENAME)) &
+      call ESMF_Finalize(endflag=ESMF_END_ABORT)
+  endif
+
+  ! SetVM esmx driver
+  call ESMF_GridCompSetVM(driver, driverSV, userRc=urc, rc=rc)
+  if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+    line=__LINE__, file=FILENAME)) &
+    call ESMF_Finalize(endflag=ESMF_END_ABORT)
+  if (ESMF_LogFoundError(rcToCheck=urc, msg=ESMF_LOGERR_PASSTHRU, &
+    line=__LINE__, file=FILENAME)) &
+    call ESMF_Finalize(endflag=ESMF_END_ABORT)
+
+  ! SetServices esmx driver
+  call ESMF_GridCompSetServices(driver, driverSS, userRc=urc, rc=rc)
+  if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+    line=__LINE__, file=FILENAME)) &
+    call ESMF_Finalize(endflag=ESMF_END_ABORT)
+  if (ESMF_LogFoundError(rcToCheck=urc, msg=ESMF_LOGERR_PASSTHRU, &
+    line=__LINE__, file=FILENAME)) &
+    call ESMF_Finalize(endflag=ESMF_END_ABORT)
+
   ! Find hconfigNode that holds driver level attributes, conditionally ingest
   configKey = ["ESMX      ", "Driver    ", "attributes"]
-  hconfigNode = HConfigCreateFoundNode(hconfig, configKey=configKey, &
+  hconfigNode = ESMF_HConfigCreateAt(hconfig, keyStringList=configKey, &
     foundFlag=isFlag, rc=rc)
   if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
     line=__LINE__, file=FILENAME)) &

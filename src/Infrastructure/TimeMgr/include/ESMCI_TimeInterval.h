@@ -1,7 +1,7 @@
 // $Id$
 //
 // Earth System Modeling Framework
-// Copyright (c) 2002-2025, University Corporation for Atmospheric Research,
+// Copyright (c) 2002-2026, University Corporation for Atmospheric Research,
 // Massachusetts Institute of Technology, Geophysical Fluid Dynamics
 // Laboratory, University of Michigan, National Centers for Environmental
 // Prediction, Los Alamos National Laboratory, Argonne National Laboratory,
@@ -138,6 +138,7 @@ class TimeInterval : public BaseTime {
                              Time *startTimeIn=0, Time *endTimeIn=0,
                              Calendar **calendarIn=0,
                              ESMC_CalKind_Flag *calkindflagIn=0,
+                             ESMC_Logical *isAbsolute=(ESMC_Logical *)NULL,
                              int timeStringLen=0, int *tempTimeStringLen=0,
                              char *tempTimeString=0,
                              int timeStringLenISOFrac=0,

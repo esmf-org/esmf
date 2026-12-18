@@ -1,7 +1,7 @@
 % $Id$ 
 %
 % Earth System Modeling Framework
-% Copyright (c) 2002-2025, University Corporation for Atmospheric Research, 
+% Copyright (c) 2002-2026, University Corporation for Atmospheric Research, 
 % Massachusetts Institute of Technology, Geophysical Fluid Dynamics 
 % Laboratory, University of Michigan, National Centers for Environmental 
 % Prediction, Los Alamos National Laboratory, Argonne National Laboratory, 
@@ -117,6 +117,14 @@
 \input{ESMC_Array_chapi}
 #elif defined(CONSTITUENT)
 \input{../Infrastructure/Array/doc/ESMC_Array_chapi}
+#endif
+
+\subsection{Class API: DynamicMask Methods}
+\label{ref:dynamicmask}
+#ifdef STANDALONE
+\input{ESMC_DynamicMask_chapi}
+#elif defined(CONSTITUENT)
+\input{../Infrastructure/Array/doc/ESMC_DynamicMask_chapi}
 #endif
 
 %#ifdef STANDALONE

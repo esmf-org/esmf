@@ -1,7 +1,7 @@
 // $Id$
 //
 // Earth System Modeling Framework
-// Copyright (c) 2002-2025, University Corporation for Atmospheric Research,
+// Copyright (c) 2002-2026, University Corporation for Atmospheric Research,
 // Massachusetts Institute of Technology, Geophysical Fluid Dynamics
 // Laboratory, University of Michigan, National Centers for Environmental
 // Prediction, Los Alamos National Laboratory, Argonne National Laboratory,
@@ -132,6 +132,7 @@ int ESMC_TimeIntervalGet(ESMC_TimeInterval timeInterval,
                              (ESMCI::Time *)NULL, (ESMCI::Time *)NULL,
                              (ESMCI::Calendar **)NULL,
                              (ESMC_CalKind_Flag *)NULL,
+                             (ESMC_Logical *)NULL,
                              (int)0, (int *)NULL, (char *)NULL,
                              (int)0, (int *)NULL, (char *)NULL);
   if (ESMC_LogDefault.MsgFoundError(localrc, ESMCI_ERR_PASSTHRU, ESMC_CONTEXT,

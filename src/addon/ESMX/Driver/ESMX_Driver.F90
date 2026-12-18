@@ -17,39 +17,13 @@ module ESMX_Driver
 
   private
 
-  public SetServices, SetVM, HConfigCreateFoundNode
-
-#if defined (__NVCOMPILER)
-!TODO: remove once NVHPC and PGI compilers work correctly w/o work-around
-
-  abstract interface
-    recursive subroutine SetServicesRoutine(gridcomp, rc)
-      use ESMF
-      implicit none
-      type(ESMF_GridComp)        :: gridcomp ! must not be optional
-      integer, intent(out)       :: rc       ! must not be optional
-    end subroutine
-    recursive subroutine SetVMRoutine(gridcomp, rc)
-      use ESMF
-      implicit none
-      type(ESMF_GridComp)        :: gridcomp ! must not be optional
-      integer, intent(out)       :: rc       ! must not be optional
-    end subroutine
-  end interface
+  public SetServices, SetVM
 
   type type_CompDef
-    procedure(SetServicesRoutine), pointer, nopass :: ssPtr => null()
-    procedure(SetVMRoutine),       pointer, nopass :: svPtr => null()
+    procedure(ESMF_I_GridCompServices), pointer, nopass :: ssPtr => null()
+    procedure(ESMF_I_GridCompVM),       pointer, nopass :: svPtr => null()
     character(ESMF_MAXSTR)                  :: name = "__uninitialized__"
   end type
-
-#else
-  type type_CompDef
-    procedure(SetServices), pointer, nopass :: ssPtr => null()
-    procedure(SetVM),       pointer, nopass :: svPtr => null()
-    character(ESMF_MAXSTR)                  :: name = "__uninitialized__"
-  end type
-#endif
 
   include "compCnt.inc"
 
@@ -125,7 +99,7 @@ module ESMX_Driver
         line=__LINE__, file=FILENAME)) return  ! bail out
       ! Find hconfig node that holds driver level attributes, conditionally ingest
       configKey = ["ESMX      ", "Driver    ", "attributes"]
-      hconfigNode2 = HConfigCreateFoundNode(hconfig, configKey=configKey, &
+      hconfigNode2 = ESMF_HConfigCreateAt(hconfig, keyStringList=configKey, &
         foundFlag=isFlag, rc=rc)
       if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
         line=__LINE__, file=FILENAME)) return  ! bail out
@@ -141,26 +115,30 @@ module ESMX_Driver
 
     ! Find hconfigNode that holds driver level settings according to configKey
     configKey = ["ESMX  ", "Driver"]
-    hconfigNode = HConfigCreateFoundNode(hconfig, configKey=configKey, &
+    hconfigNode = ESMF_HConfigCreateAt(hconfig, keyStringList=configKey, &
       foundFlag=isFlag, rc=rc)
     if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
       line=__LINE__, file=FILENAME)) return  ! bail out
     if (isFlag) then
       ! Validate hconfigNode against ESMX/Driver controlled key vocabulary
       isFlag = ESMF_HConfigValidateMapKeys(hconfigNode, &
-        vocabulary=["attributes   ", &  ! ESMX_Driver option
-                    "componentList", &  ! ESMX_Driver option
-                    "runSequence  ", &  ! ESMX_Driver option
-                    "logSystem    "  &  ! ESMX_Driver option
+        vocabulary=["petList      ", &  ! ESMX_App handled option
+                    "devList      ", &  ! ESMX_App handled option
+                    "ompNumThreads", &  ! ESMX_App handled option
+                    "stdout       ", &  ! ESMX_App handled option
+                    "stderr       ", &  ! ESMX_App handled option
+                    "attributes   ", &  ! ESMX_App handled option
+                    "componentList", &  ! ESMX_Driver handled option
+                    "runSequence  ", &  ! ESMX_Driver handled option
+                    "logSystem    "  &  ! ESMX_Driver handled option
                     ], badKey=string1, rc=rc)
       if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
-        line=__LINE__, file=FILENAME)) &
-        call ESMF_Finalize(endflag=ESMF_END_ABORT)
+        line=__LINE__, file=FILENAME)) return  ! bail out
       if (.not.isFlag) then
         call ESMF_LogSetError(ESMF_RC_ARG_WRONG, &
           msg="An invalid key was found in config under ESMX/Driver (maybe a typo?): "//string1, &
           line=__LINE__, file=FILENAME, rcToReturn=rc)
-        call ESMF_Finalize(endflag=ESMF_END_ABORT)
+        return  ! bail out
       endif
       ! Ingest logSystem logical
       isFlag = ESMF_HConfigIsDefined(hconfigNode, keyString="logSystem", &
@@ -194,8 +172,8 @@ module ESMX_Driver
       if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
         line=__LINE__, file=FILENAME)) return  ! bail out
       if (isFlag) then
-        componentList = ESMF_HConfigAsStringSeq(hconfigNode, stringLen=32, &
-          keyString="componentList", rc=rc)
+        componentList = ESMF_HConfigAsStringSeq(hconfigNode, &
+          stringLen=ESMF_MAXSTR, keyString="componentList", rc=rc)
         if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
           line=__LINE__, file=FILENAME)) return  ! bail out
       endif
@@ -216,9 +194,11 @@ module ESMX_Driver
     do i=1, componentCount
       ! compLabel
       compLabel=trim(componentList(i))
+      configKey = [ character(len=ESMF_MAXSTR) :: "ESMX", "Components", &
+        compLabel]
 
       ! Find hconfigNode that holds component level settings
-      hconfigNode = HConfigCreateFoundNode(hconfig, configKey=[compLabel], &
+      hconfigNode = ESMF_HConfigCreateAt(hconfig, keyStringList=configKey, &
         foundFlag=isFlag, rc=rc)
       if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
         line=__LINE__, file=FILENAME)) return  ! bail out
@@ -382,8 +362,8 @@ module ESMX_Driver
 
       if (inCompDef) then
         ! add child component with SetVM and SetServices in CompDef
-#if defined (__INTEL_LLVM_COMPILER) || defined (__NVCOMPILER) || defined (NAGFOR)
-!TODO: remove once IFX, NVHPC, and NAG compilers work correctly w/o work-around
+#if defined (NAGFOR)
+!TODO: remove once NAG compiler works correctly w/o work-around
         call NUOPC_DriverAddGridCompPtr(driver, trim(compLabel), hconfig=hconfig, &
           compSetServicesRoutine=CompDef(j)%ssPtr, compSetVMRoutine=CompDef(j)%svPtr, &
           info=info, petList=petList, devList=devList, comp=comp, rc=rc)
@@ -392,7 +372,8 @@ module ESMX_Driver
             "' to driver via Fortran module.", &
           line=__LINE__, file=FILENAME)) return  ! bail out
 #else
-        call NUOPC_DriverAddComp(driver, trim(compLabel), hconfig=hconfig, &
+!TODO: call through generic NUOPC_DriverAddComp() once AOCC issues resolved
+        call NUOPC_DriverAddGridComp(driver, trim(compLabel), hconfig=hconfig, &
           compSetServicesRoutine=CompDef(j)%ssPtr, compSetVMRoutine=CompDef(j)%svPtr, &
           info=info, petList=petList, devList=devList, comp=comp, rc=rc)
         if (ESMF_LogFoundError(rcToCheck=rc, &
@@ -472,7 +453,7 @@ module ESMX_Driver
 
     ! Find hconfigNode that holds driver level settings according to configKey
     configKey = ["ESMX  ", "Driver"]
-    hconfigNode = HConfigCreateFoundNode(hconfig, configKey=configKey, &
+    hconfigNode = ESMF_HConfigCreateAt(hconfig, keyStringList=configKey, &
       foundFlag=isFlag, rc=rc)
     if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
       line=__LINE__, file=FILENAME)) return  ! bail out
@@ -502,52 +483,6 @@ module ESMX_Driver
     endif
 
   end subroutine SetRunSequence
-
-  !-----------------------------------------------------------------------------
-
-  function HConfigCreateFoundNode(hconfig, configKey, foundFlag, rc)
-    type(ESMF_HConfig)    :: HConfigCreateFoundNode
-    type(ESMF_HConfig)    :: hconfig
-    character(*)          :: configKey(:)
-    logical, intent(out)  :: foundFlag
-    integer, intent(out)  :: rc
-
-    ! local variables
-    type(ESMF_HConfig)    :: hconfigNodePrev
-    integer               :: i
-    logical               :: isFlag
-
-    rc = ESMF_SUCCESS
-
-    HConfigCreateFoundNode = ESMF_HConfigCreate(hconfig, rc=rc)
-    if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
-      line=__LINE__, file=FILENAME)) &
-      call ESMF_Finalize(endflag=ESMF_END_ABORT)
-    foundFlag = .true.
-    do i=1, size(configKey)
-      isFlag = ESMF_HConfigIsMap(HConfigCreateFoundNode, &
-        keyString=configKey(i), rc=rc)
-      if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
-        line=__LINE__, file=FILENAME)) &
-        call ESMF_Finalize(endflag=ESMF_END_ABORT)
-      if (.not.isFlag) then
-        ! configKey must be a map
-        foundFlag = .false.
-        exit  ! break out of loop
-      endif
-      hconfigNodePrev = HConfigCreateFoundNode
-      HConfigCreateFoundNode = ESMF_HConfigCreateAt(hconfigNodePrev, &
-        keyString=configKey(i),rc=rc)
-      if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
-        line=__LINE__, file=FILENAME)) &
-        call ESMF_Finalize(endflag=ESMF_END_ABORT)
-      call ESMF_HConfigDestroy(hconfigNodePrev, rc=rc)
-      if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
-        line=__LINE__, file=FILENAME)) &
-        call ESMF_Finalize(endflag=ESMF_END_ABORT)
-    enddo
-
-  end function
 
   !-----------------------------------------------------------------------------
 

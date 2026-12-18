@@ -1,7 +1,7 @@
 // $Id$
 //
 // Earth System Modeling Framework
-// Copyright (c) 2002-2025, University Corporation for Atmospheric Research,
+// Copyright (c) 2002-2026, University Corporation for Atmospheric Research,
 // Massachusetts Institute of Technology, Geophysical Fluid Dynamics
 // Laboratory, University of Michigan, National Centers for Environmental
 // Prediction, Los Alamos National Laboratory, Argonne National Laboratory,
@@ -308,7 +308,7 @@ namespace ESMCI {
     }
     
     // Get mapping of split ids to original ids
-    id_map_dir.RemoteGID(num_src_split_gids, &src_split_gids[0], src_split_gids_proc, src_split_gids_orig);
+    id_map_dir.RemoteGID(num_src_split_gids, src_split_gids.data(), src_split_gids_proc, src_split_gids_orig);
     
     // Loop setting new ids
     for (int i=0; i<num_src_split_gids; i++) {
@@ -353,6 +353,26 @@ namespace ESMCI {
   }
   
 
+  // This should only be used where dstmesh->is_split is true. This function translates
+  // the just the dst indices in iientires to what they should be without splitting
+  void translate_split_dst_elems_in_wts_just_ids(Mesh *dstmesh, int num_entries,
+                                        int *iientries) {
+    
+    // Loop through weights modifying split dst element ids
+    for (int i=0; i<num_entries; i++) {
+      int dst_id=iientries[2*i+1];
+              
+      // See if the id needs to be translated, if so then translate
+      std::map<UInt,UInt>::iterator soi =  dstmesh->split_to_orig_id.find(dst_id);
+      if (soi != dstmesh->split_to_orig_id.end()) {
+        iientries[2*i+1]=soi->second;
+      }
+    }
+    
+  }
+  
+
+  
   // to generate the iwts again, and return to Fortran
   int get_iwts(Mesh &mesh, MEField<> *iwts) {
 

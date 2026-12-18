@@ -67,7 +67,6 @@ else
 ESMF_F90DEFAULT         = mpif90
 endif
 ESMF_CXXCOMPILECPPFLAGS+= -DESMF_NO_SIGUSR2
-ESMF_F90LINKLIBS       += $(shell $(ESMF_DIR)/scripts/libs.openmpif90 $(ESMF_F90DEFAULT))
 ESMF_CXXDEFAULT         = mpicxx
 ESMF_CDEFAULT           = mpicc
 ESMF_MPIRUNDEFAULT      = mpirun $(ESMF_MPILAUNCHOPTIONS)
@@ -94,6 +93,13 @@ ESMF_CCOMPILER_VERSION      = ${ESMF_CCOMPILER} -V -v -c
 ESMF_CXXMAJORVERSION        = $(shell $(ESMF_DIR)/scripts/version.intel 1 ${ESMF_CXXCOMPILER} -V)
 
 ############################################################
+# Special optimization flags
+#
+# Prevent speculative execution of floating-point operations
+# that could trigger a hardware exception (safe for -fpe0)
+ESMF_CXXOPTFLAG_O       += -fp-speculation=safe
+
+############################################################
 # Special debug flags
 #
 ESMF_CXXOPTFLAG_G       += -traceback
@@ -118,6 +124,13 @@ ESMF_OPTLEVELDEFAULT  = 0
 # Set f95 to be more premissive and issue warning before error
 #
 ESMF_F90COMPILEOPTS += -dusty
+
+############################################################
+# Switch to the full IEEE arithmetic model for full compliance
+# NAG default arithmetic model is more strict and can lead to FPE
+# where full IEEE model does not
+#
+ESMF_F90COMPILEOPTS += -ieee=full
 
 ############################################################
 # Conditionally add pthread compiler and linker flags

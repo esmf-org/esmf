@@ -1,7 +1,7 @@
 // $Id$
 //
 // Earth System Modeling Framework
-// Copyright (c) 2002-2025, University Corporation for Atmospheric Research,
+// Copyright (c) 2002-2026, University Corporation for Atmospheric Research,
 // Massachusetts Institute of Technology, Geophysical Fluid Dynamics
 // Laboratory, University of Michigan, National Centers for Environmental
 // Prediction, Los Alamos National Laboratory, Argonne National Laboratory,
@@ -252,7 +252,9 @@ extern "C" {
                                  char *tempTimeString,
                                  int *timeStringLenISOFrac,
                                  int *tempTimeStringLenISOFrac,
-                                 char *tempTimeStringISOFrac, int *status,
+                                 char *tempTimeStringISOFrac,
+                                 ESMC_Logical *isAbsolute,              
+                                 int *status,
                                  ESMCI_FortranStrLenArg tempTime_l,
                                  ESMCI_FortranStrLenArg tempTimeISOFrac_l) {
           int rc = (ptr)->TimeInterval::get(
@@ -288,6 +290,7 @@ extern "C" {
                        ESMC_NULL_POINTER,
                        ESMC_NULL_POINTER,
                        ESMC_NULL_POINTER,
+                       ESMC_NOT_PRESENT_FILTER(isAbsolute),
                                           // always present internal arguments
                                               *timeStringLen,
                                                tempTimeStringLen,
@@ -356,6 +359,7 @@ extern "C" {
                        ESMC_NULL_POINTER,
                        ESMC_NULL_POINTER,
                        ESMC_NULL_POINTER,
+                       ESMC_NULL_POINTER, // isAbsolute
                                           // always present internal arguments
                                               *timeStringLen,
                                                tempTimeStringLen,
@@ -424,6 +428,7 @@ extern "C" {
                        ESMC_NULL_POINTER,
                        ESMC_NOT_PRESENT_FILTER(calendarIn),
                        ESMC_NULL_POINTER,
+                       ESMC_NULL_POINTER, // isAbsolute
                                           // always present internal arguments
                                               *timeStringLen,
                                                tempTimeStringLen,
@@ -492,6 +497,7 @@ extern "C" {
                        ESMC_NULL_POINTER,
                        ESMC_NULL_POINTER,
                        ESMC_NOT_PRESENT_FILTER(calkindflagIn),
+                       ESMC_NULL_POINTER, // isAbsolute
                                           // always present internal arguments
                                               *timeStringLen,
                                                tempTimeStringLen,

@@ -1,7 +1,7 @@
 // $Id$
 //
 // Earth System Modeling Framework
-// Copyright (c) 2002-2025, University Corporation for Atmospheric Research,
+// Copyright (c) 2002-2026, University Corporation for Atmospheric Research,
 // Massachusetts Institute of Technology, Geophysical Fluid Dynamics
 // Laboratory, University of Michigan, National Centers for Environmental
 // Prediction, Los Alamos National Laboratory, Argonne National Laboratory,
@@ -37,6 +37,21 @@ static const char *const version = "$Id$";
 //-----------------------------------------------------------------------------
 
 extern "C" {
+
+int ESMC_LogMsgFoundError(int rcToCheck, const char msg[],
+  int LINE, const char FILE[], const char method[], int *rcToReturn){
+#undef ESMC_METHOD
+#define ESMC_METHOD "ESMC_LogMsgFoundError()"
+
+//TODO: Add context arguments as optional arguments
+
+  // Call into ESMCI method
+  if (ESMC_LogDefault.MsgFoundError(rcToCheck, msg, LINE, FILE,
+    method, rcToReturn)) return 1;
+
+  return 0;
+
+} // ESMC_LogMsgFoundError
 
 int ESMC_LogSet(int flush){
 #undef ESMC_METHOD

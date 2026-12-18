@@ -1,7 +1,7 @@
 // $Id$
 //
 // Earth System Modeling Framework
-// Copyright (c) 2002-2025, University Corporation for Atmospheric Research,
+// Copyright (c) 2002-2026, University Corporation for Atmospheric Research,
 // Massachusetts Institute of Technology, Geophysical Fluid Dynamics
 // Laboratory, University of Michigan, National Centers for Environmental
 // Prediction, Los Alamos National Laboratory, Argonne National Laboratory,
@@ -53,13 +53,18 @@
 //-----------------------------------------------------------------------------
 
 
+namespace ESMCI{
+
+ extern bool mathutil_debug;
+
+}
+
 using namespace ESMCI;
 
 // #define DEBUG_OWNED
 
 
 extern "C" void FTN_X(f_esmf_getmeshdistgrid)(DistGrid**, int*, int*, int*);
-
 
 
 void ESMCI_meshcreate(Mesh **meshpp,
@@ -147,7 +152,7 @@ void ESMCI_meshcreate(Mesh **meshpp,
 } // meshcreate
 
 
-void set_node_owners_wo_list(int num_nodes, int *node_ids, int *node_owners);
+void get_owners_wo_list(int num_nodes, int *node_ids, int *node_owners);
 
 
 void ESMCI_meshaddnodes(Mesh **meshpp, int *_num_nodes, int *nodeId,
@@ -189,7 +194,7 @@ void ESMCI_meshaddnodes(Mesh **meshpp, int *_num_nodes, int *nodeId,
                                           " node ids must be >= 1 ", ESMC_CONTEXT,&localrc)) throw localrc;
        }
      }
-     
+
      // Get nodeOwner
      int *nodeOwner=NULL;
      bool nodeOwner_allocated=false;
@@ -217,7 +222,7 @@ void ESMCI_meshaddnodes(Mesh **meshpp, int *_num_nodes, int *nodeId,
        nodeOwner_allocated=true;
        
        // Autofill
-       set_node_owners_wo_list(num_nodes, nodeId, nodeOwner);        
+       get_owners_wo_list(num_nodes, nodeId, nodeOwner);        
      }
 
 
@@ -648,7 +653,6 @@ static void triangulate(int sdim, int num_p, double *p, double *td, int *ti, int
 }
 
 
-
 // triangulate > 4 sided
 // sdim = spatial dim
 // num_p = number of points in poly
@@ -666,6 +670,8 @@ static void triangulate_warea(int sdim, int num_p, double *p, int oeid,
 
           int localrc;
 
+          //if (oeid==23516) mathutil_debug=true;
+          
           // Call into triagulation routines
           int ret;
           if (sdim==2) {
@@ -680,6 +686,8 @@ static void triangulate_warea(int sdim, int num_p, double *p, int oeid,
                                               ESMC_CONTEXT, &localrc)) throw localrc;
           }
 
+          //mathutil_debug=false;
+          
           // Check return code
           if (ret != ESMCI_TP_SUCCESS) {
             if (ret == ESMCI_TP_DEGENERATE_POLY) {
@@ -687,6 +695,16 @@ static void triangulate_warea(int sdim, int num_p, double *p, int oeid,
                    " - can't triangulate a polygon with less than 3 sides",
                                                 ESMC_CONTEXT, &localrc)) throw localrc;
             } else if (ret == ESMCI_TP_CLOCKWISE_POLY) {
+
+#if 0
+              // Output bad poly to vtk file 
+              if (sdim==2) {
+                write_2D_poly_to_vtk("tri_bad_poly_", oeid, num_p, p);    
+              } else if (sdim==3) {
+                write_3D_poly_to_vtk("tri_bad_poly_", oeid, num_p, p);    
+              }              
+#endif
+             
               char msg[1024];
               sprintf(msg," - there was a problem (e.g. repeated points, clockwise poly, etc.) with the triangulation of the element with id=%d ",oeid);
               if (ESMC_LogDefault.MsgFoundError(ESMC_RC_ARG_INCOMP, msg,
@@ -862,7 +880,8 @@ void ESMCI_meshaddelements(Mesh **meshpp,
         }
       }
      }
-    
+
+
     // Variable indicating if any of the elements on this PET are split
     bool is_split_local=false;
 
@@ -920,10 +939,11 @@ void ESMCI_meshaddelements(Mesh **meshpp,
       } else {
          mesh.is_split=false;
       }
-    } else {
-      mesh.is_split=false;
-    }
+     } else {
+       mesh.is_split=false;
+     }
 
+     
     // Compute the extra element ranges
     int beg_extra_ids=0;
     if (mesh.is_split) {
@@ -1068,6 +1088,76 @@ void ESMCI_meshaddelements(Mesh **meshpp,
       all_nodes[seq] = &*ni;
     }
 
+
+    // Record original element count
+    mesh.setOrigElemConnCount(num_elemConn);
+
+    // If split, record original element connections for split elements
+    // I have this if-split here for efficicies sake, since internally the orig
+    // connections for a non-split mesh don't need this. However, when you've
+    // rearranged to use this information for mesh creation, then get rid of this
+    if (mesh.is_split) {
+
+      // Set that we're recording the original nodes
+      mesh.setHasOrigElemNodes();
+
+       // Set connection information
+      std::vector<MeshObj *> tmp_vec;
+       int conn_pos=0;
+       for (int e = 0; e < num_elems; ++e) {
+
+         // Only add split elements
+         // (other element connections can be recovered from the mesh info)
+         if (elemType[e] > 4) {
+
+           // Clear temp vector
+           tmp_vec.clear();
+           
+           // Reserve slots
+           tmp_vec.reserve(elemType[e]);
+           
+           // Loop through element connections recording information
+           for (int i=0; i<elemType[e]; i++) {
+             
+             // If polybreak, add NULL
+             if (elemConn[conn_pos] == MESH_POLYBREAK_IND) {
+               tmp_vec.push_back(nullptr);
+             } else { // Add node pointer
+               tmp_vec.push_back(all_nodes[elemConn[conn_pos]-1]);
+             }
+       
+             // next connection
+             conn_pos++;
+           }     
+
+           // Add to mesh
+           mesh.setOrigElemNodes(elemId[e],tmp_vec);
+           
+         } else {
+           conn_pos += elemType[e];
+         }
+       }
+
+       // If present, set original information
+       if (areaPresent == 1) {
+         // Mark that we are setting this information
+         mesh.setHasOrigElemArea();
+
+         // Loop adding area just for split elements 
+         // (The rest can be retrieved from the mesh)
+         for (int e = 0; e < num_elems; ++e) {
+
+           // Only add split elements
+           // (other element connections can be recovered from the mesh info)
+           if (elemType[e] > 4) {
+             mesh.setOrigElemArea(elemId[e],elemArea[e]);
+           }
+         }
+       }
+    }
+         
+
+    
 
     // Generate connectivity list with split elements
     // TODO: MAYBE EVENTUALLY PUT EXTRA SPLIT ONES AT END
@@ -1613,6 +1703,159 @@ void ESMCI_meshaddelements(Mesh **meshpp,
 }
 
 
+void ESMCI_meshaddedges(Mesh **meshpp,
+                         int *_num_edges, int *edgeIds,
+                         InterArray<int> *edgeOwnerII,
+                         InterArray<ESMC_R8> *edgeCoordsII,
+                         int *_edgeConn_size, int *edgeConn, 
+                         int *rc)
+#undef  ESMC_METHOD
+#define ESMC_METHOD "ESMCI_meshaddedges()"
+
+{
+   try {
+
+     // Initialize the parallel environment for mesh (if not already done)
+    {
+      int localrc;
+      int rc;
+      ESMCI::Par::Init("MESHLOG", false /* use log */,VM::getCurrent(&localrc)->getMpi_c());
+      if (ESMC_LogDefault.MsgFoundError(localrc,ESMCI_ERR_PASSTHRU,ESMC_CONTEXT,NULL))
+        throw localrc;  // bail out with exception
+    }
+    
+    // local rc code
+    int localrc;
+
+    // Set some useful variables
+    Mesh *meshp = *meshpp;
+    ThrowRequire(meshp);    
+    Mesh &mesh = *meshp;
+    
+    ThrowRequire(_num_edges);    
+    int num_edges=*_num_edges;
+
+    // Mark that edges are present
+    mesh.setHasEdges();
+
+    // Set edge count
+    mesh.setEdgeCount(num_edges);
+
+    // Error check ids
+    for (int e = 0; e < num_edges; e++) {
+      if (edgeIds[e] < 1) {
+        if(ESMC_LogDefault.MsgFoundError(ESMC_RC_ARG_VALUE,
+                                         " edge ids must be >= 1 ", ESMC_CONTEXT,&localrc)) throw localrc;
+      }
+    }
+
+    // Add edge ids to mesh
+    mesh.setEdgeIds(edgeIds);
+    
+    // Get edgeOwner
+    int *edgeOwner=NULL;
+    bool edgeOwner_allocated=false;
+    if (present(edgeOwnerII)) { // if edge owners exist
+      // Error checking
+      if (edgeOwnerII->dimCount !=1) {
+        int localrc;
+        if(ESMC_LogDefault.MsgFoundError(ESMC_RC_ARG_RANK,
+                                         " edgeOwner array must be 1D ", ESMC_CONTEXT,  &localrc)) throw localrc;
+      }
+      
+      if (edgeOwnerII->extent[0] != num_edges) {
+        int localrc;
+        if(ESMC_LogDefault.MsgFoundError(ESMC_RC_ARG_RANK,
+                                         " edgeOwner array must be the same size as the edgeIds array ", ESMC_CONTEXT, &localrc)) throw localrc;
+      }
+      
+      // Get array
+      edgeOwner=edgeOwnerII->array;
+      
+    } else { // automatically figure out edge owners
+      
+      // Create local version of owners array
+      edgeOwner=new int[num_edges];
+      edgeOwner_allocated=true;
+      
+      // Autofill
+      get_owners_wo_list(num_edges, edgeIds, edgeOwner);        
+    }
+
+    // Set edge owners in Mesh
+    mesh.setEdgeOwners(edgeOwner);   
+    
+    // If locally allocated, get rid of edgeOwner
+    if (edgeOwner_allocated) {
+      delete [] edgeOwner;
+      edgeOwner=NULL;
+    }
+
+
+    // Set edgeCoords
+    if (present(edgeCoordsII)) { // if edge owners exist
+      // Error checking
+      if (edgeCoordsII->dimCount !=1) {
+        int localrc;
+        if(ESMC_LogDefault.MsgFoundError(ESMC_RC_ARG_RANK,
+                                         " edgeCoords array must be 1D ", ESMC_CONTEXT,  &localrc)) throw localrc;
+      }
+      
+      if (edgeCoordsII->extent[0] != num_edges*mesh.orig_spatial_dim) {
+        int localrc;
+        if(ESMC_LogDefault.MsgFoundError(ESMC_RC_ARG_RANK,
+                                         " edgeCoords array must be the same size as the edgeIds array ", ESMC_CONTEXT, &localrc)) throw localrc;
+      }
+      
+      // Get array
+      ESMC_R8 *edgeCoords=edgeCoordsII->array;
+      
+
+      // Set edge owners in Mesh
+      mesh.setEdgeOrigCoords(edgeCoords);   
+    }
+
+    // Error check edge connections information
+    ThrowRequire(edgeConn);
+    if (*_edgeConn_size != 2*num_edges) {
+      int localrc;
+      if(ESMC_LogDefault.MsgFoundError(ESMC_RC_ARG_SIZE,
+                                       " edgeConn array must be 2x the size of the edgeIds array.", ESMC_CONTEXT,  &localrc)) throw localrc;
+    }
+    
+    // Set edge connections
+    mesh.setEdgeConn(edgeConn);
+
+     
+    
+  } catch(std::exception &x) {
+    // catch Mesh exception return code
+    if (x.what()) {
+      ESMC_LogDefault.MsgFoundError(ESMC_RC_INTNRL_BAD,
+                                          x.what(), ESMC_CONTEXT, rc);
+    } else {
+      ESMC_LogDefault.MsgFoundError(ESMC_RC_INTNRL_BAD,
+                                          "UNKNOWN", ESMC_CONTEXT, rc);
+    }
+
+    return;
+  }catch(int localrc){
+    // catch standard ESMF return code
+    ESMC_LogDefault.MsgFoundError(localrc, ESMCI_ERR_PASSTHRU, ESMC_CONTEXT, rc);
+    return;
+  } catch(...){
+    ESMC_LogDefault.MsgFoundError(ESMC_RC_INTNRL_BAD,
+      "- Caught unknown exception", ESMC_CONTEXT, rc);
+    return;
+  }
+
+  // Set return code
+  if (rc!=NULL) *rc = ESMF_SUCCESS;
+
+}
+
+
+
 /**
  * Routines for reading in a test VTK mesh to fortran arrays (for testing the array interface)
  */
@@ -1948,6 +2191,200 @@ void ESMCI_MeshGetNodeCount(Mesh *mesh, int *nodeCount, int *rc){
     if(rc != NULL) *rc = ESMF_SUCCESS;
 }
 
+void ESMCI_MeshGetEdgeCount(Mesh *mesh, int *edgeCount, int *rc){
+#undef  ESMC_METHOD
+#define ESMC_METHOD "ESMCI_MeshGetEdgeCount()"
+
+  // Get edge count if edges are present
+  if (mesh->getHasEdges()) {    
+    *edgeCount = mesh->getEdgeCount();
+  } else {
+    ESMC_LogDefault.MsgFoundError(ESMC_RC_INTNRL_BAD,
+      "Attempting to get edgeCount from a Mesh with no edges.", ESMC_CONTEXT, rc);
+    return;    
+  }
+
+  // Return success
+  if(rc != NULL) *rc = ESMF_SUCCESS;
+}
+
+
+void ESMCI_MeshGetEdgeConnCount(Mesh *mesh, int *edgeConnCount, int *rc){
+#undef  ESMC_METHOD
+#define ESMC_METHOD "ESMCI_MeshGetEdgeConnCount()"
+
+  // Get edge count if edges are present
+  if (mesh->getHasEdges()) {    
+    *edgeConnCount = 2*mesh->getEdgeCount(); // 2 nodes per edge
+  } else {
+    ESMC_LogDefault.MsgFoundError(ESMC_RC_INTNRL_BAD,
+      "Attempting to get edgeCount from a Mesh with no edges.", ESMC_CONTEXT, rc);
+    return;    
+  }
+
+  // Return success
+  if(rc != NULL) *rc = ESMF_SUCCESS;
+}
+
+void ESMCI_MeshGetEdgeInfoPresence(Mesh *mesh, 
+                                   int *edgeIsPresent,
+                                   int *edgeCoordsIsPresent,
+                                   int *rc){
+#undef  ESMC_METHOD
+#define ESMC_METHOD "ESMCI_MeshGetEdgeInfoPresence()"
+
+  // Check if element mask is present
+  if (edgeIsPresent) {
+    *edgeIsPresent=0;
+    if (mesh->getHasEdges()) *edgeIsPresent=1;
+  }
+
+  // Check if element coords are present
+  if (edgeCoordsIsPresent) {
+    *edgeCoordsIsPresent=0;
+    if (mesh->getHasEdgeCoords()) *edgeCoordsIsPresent=1;
+  }
+
+  // return success
+  if (rc != NULL) *rc = ESMF_SUCCESS;
+}
+
+
+void ESMCI_MeshGetEdgeCreateInfo(Mesh *mesh,
+                                 ESMCI::InterArray<int> *edgeIds,
+                                 ESMCI::InterArray<int> *edgeOwners,
+                                 ESMCI::InterArray<int> *edgeConn,
+                                 ESMCI::InterArray<ESMC_R8> *edgeCoords, int *rc){
+#undef ESMC_METHOD
+#define ESMC_METHOD "ESMCI_MeshGetEdgeCreateInfo()"
+
+  // Try-catch block around main part of method
+  try {
+     
+
+    ////// Get some handy information //////
+    int orig_sdim=mesh->orig_spatial_dim;
+
+
+    // If requested, get edge ids
+    if (present(edgeIds)) {
+      // Error checking
+      if (edgeIds->dimCount !=1) {
+        int localrc;
+        if(ESMC_LogDefault.MsgFoundError(ESMC_RC_ARG_RANK,
+          " edgeentIds array must be 1D ", ESMC_CONTEXT,  &localrc)) throw localrc;
+      }
+
+      if (edgeIds->extent[0] != mesh->getEdgeCount()) {
+        int localrc;
+        if(ESMC_LogDefault.MsgFoundError(ESMC_RC_ARG_SIZE,
+        " edgeIds array must be of size edgeCount", ESMC_CONTEXT, &localrc)) throw localrc;
+      }
+
+      // Get ids
+      mesh->getEdgeIds(edgeIds->array);
+    }
+
+    // If requested, get edge owners
+    if (present(edgeOwners)) {
+            
+      // Error checking
+      if (edgeOwners->dimCount !=1) {
+        int localrc;
+        if(ESMC_LogDefault.MsgFoundError(ESMC_RC_ARG_RANK,
+          " edgeOwners array must be 1D ", ESMC_CONTEXT,  &localrc)) throw localrc;
+      }
+
+      if (edgeOwners->extent[0] != mesh->getEdgeCount()) {
+        int localrc;
+        if(ESMC_LogDefault.MsgFoundError(ESMC_RC_ARG_SIZE,
+        " edgeOwners array must be of size edgeCount", ESMC_CONTEXT, &localrc)) throw localrc;
+      }
+
+      // Get owners
+      mesh->getEdgeOwners(edgeOwners->array);      
+    }
+
+
+    // If requested, get edge connections
+    if (present(edgeConn)) {
+      
+      // Error checking
+      if (edgeConn->dimCount !=1) {
+        int localrc;
+        if(ESMC_LogDefault.MsgFoundError(ESMC_RC_ARG_RANK,
+          " edgeConn array must be 1D ", ESMC_CONTEXT,  &localrc)) throw localrc;
+      }
+
+      
+      // Make sure input array is the correct size
+      if (edgeConn->extent[0] != 2*(mesh->getEdgeCount())) {
+        int localrc;
+        if(ESMC_LogDefault.MsgFoundError(ESMC_RC_ARG_SIZE,
+        " edgeConn array must be of size edgeConnCount", ESMC_CONTEXT, &localrc)) throw localrc;
+      }
+
+      // Get edgeConn
+      mesh->getEdgeConn(edgeConn->array);            
+    }
+
+    
+    // If requested, get edge coordinates
+    if (present(edgeCoords)) {
+
+      // Mask sure edge coords area present
+      if (!mesh->getHasEdgeCoords()) {
+        int localrc;
+        if(ESMC_LogDefault.MsgFoundError(ESMC_RC_ARG_BAD,
+          " edgeCoords being requested, but edge coords have not been set in mesh", ESMC_CONTEXT,  &localrc)) throw localrc;
+      }
+
+      // Error checking
+      if (edgeCoords->dimCount !=1) {
+        int localrc;
+        if(ESMC_LogDefault.MsgFoundError(ESMC_RC_ARG_RANK,
+          " edgeCoords array must be 1D ", ESMC_CONTEXT,  &localrc)) throw localrc;
+      }
+
+      if (edgeCoords->extent[0] != orig_sdim*(mesh->getEdgeCount())) {
+        int localrc;
+        if(ESMC_LogDefault.MsgFoundError(ESMC_RC_ARG_SIZE,
+        " edgeCoords array must be of size spatialDim*edgeCount", ESMC_CONTEXT, &localrc)) throw localrc;
+      }
+
+      // Get edge coordinates
+      mesh->getEdgeOrigCoords(edgeCoords->array);                  
+    }
+
+
+  } catch(std::exception &x) {
+    // catch Mesh exception return code
+    if (x.what()) {
+      ESMC_LogDefault.MsgFoundError(ESMC_RC_INTNRL_BAD,
+                                          x.what(), ESMC_CONTEXT, rc);
+    } else {
+      ESMC_LogDefault.MsgFoundError(ESMC_RC_INTNRL_BAD,
+                                          "UNKNOWN", ESMC_CONTEXT, rc);
+    }
+
+    return;
+  } catch(int localrc){
+    // catch standard ESMF return code
+    ESMC_LogDefault.MsgFoundError(localrc, ESMCI_ERR_PASSTHRU, ESMC_CONTEXT, rc);
+    return;
+  } catch(...){
+    ESMC_LogDefault.MsgFoundError(ESMC_RC_INTNRL_BAD,
+      "- Caught unknown exception", ESMC_CONTEXT, rc);
+    return;
+  }
+  
+  // We've gotten to bottom successfully, so return success
+  if (rc != NULL) *rc = ESMF_SUCCESS;
+}
+
+
+
+
 
 void ESMCI_MeshGetElemCount(Mesh *mesh, int *elemCount, int *rc){
 #undef  ESMC_METHOD
@@ -1988,28 +2425,35 @@ void ESMCI_MeshGetElemConnCount(Mesh *mesh, int *_elemConnCount, int *rc){
   // Init output
   *_elemConnCount = 0;
 
-  // Doesn't work with split meshes right now
-  if (mesh->is_split) {
-      if(ESMC_LogDefault.MsgFoundError(ESMC_RC_ARG_VALUE,
-                                       "Getting elementConnCount isn't currently supported for a 2D Mesh containing elements with >4 nodes.",                                       ESMC_CONTEXT, rc)) return;
+  // Get info from Mesh
+  try {
+
+    *_elemConnCount = mesh->getOrigElemConnCount();
+    
+  } catch(std::exception &x) {
+    // catch Mesh exception return code
+    if (x.what()) {
+      ESMC_LogDefault.MsgFoundError(ESMC_RC_INTNRL_BAD,
+                                          x.what(), ESMC_CONTEXT, rc);
+    } else {
+      ESMC_LogDefault.MsgFoundError(ESMC_RC_INTNRL_BAD,
+                                          "UNKNOWN", ESMC_CONTEXT, rc);
+    }
+
+    return;
+  }catch(int localrc){
+    // catch standard ESMF return code
+    ESMC_LogDefault.MsgFoundError(localrc, ESMCI_ERR_PASSTHRU, ESMC_CONTEXT, rc);
+    return;
+  } catch(...){
+    ESMC_LogDefault.MsgFoundError(ESMC_RC_INTNRL_BAD,
+      "- Caught unknown exception", ESMC_CONTEXT, rc);
+    return;
   }
 
-  // Loop summing number of nodes per element
-  int elemConnCount=0;
-  Mesh::iterator ei = mesh->elem_begin(), ee = mesh->elem_end();
-  for (; ei != ee; ++ei) {
-    MeshObj &elem = *ei;
-
-    // Get topology of element
-    const ESMCI::MeshObjTopo *topo = ESMCI::GetMeshObjTopo(elem);
-
-    // Add number of nodes for this elem to connection count
-    elemConnCount += topo->num_nodes;
-  }
-
-  // Output
-  *_elemConnCount = elemConnCount;
-  if(rc != NULL) *rc = ESMF_SUCCESS;
+  // Set return code
+  if (rc!=NULL) *rc = ESMF_SUCCESS;
+  
 }
 
 void ESMCI_MeshGetOwnedNodeCount(Mesh *mesh, int *nodeCount, int *rc){
@@ -2028,6 +2472,19 @@ void ESMCI_MeshGetOwnedNodeCount(Mesh *mesh, int *nodeCount, int *rc){
 
   if(nodeCount) *nodeCount = nodeCountLocal;
 
+  if(rc != NULL) *rc = ESMF_SUCCESS;
+}
+
+
+
+void ESMCI_MeshGetOwnedEdgeCount(Mesh *mesh, int *edgeCount, int *rc){
+#undef  ESMC_METHOD
+#define ESMC_METHOD "ESMCI_MeshGetOwnedEdgeCount()"
+
+  // Just get out of struct
+  *edgeCount=mesh->getEdgeOwnedCount();
+  
+  // Return success
   if(rc != NULL) *rc = ESMF_SUCCESS;
 }
 
@@ -2053,6 +2510,9 @@ void ESMCI_MeshGetOwnedElemCount(Mesh *mesh, int *elemCount, int *rc){
   
   if(rc != NULL) *rc = ESMF_SUCCESS;
 }
+
+
+
 
 
 // Convert the parametric dim and the number of nodes to a element type
@@ -2120,20 +2580,42 @@ void ESMCI_MeshGetElemCreateInfo(Mesh *mesh,
 
   // Try-catch block around main part of method
   try {
-
-    // Doesn't work with split meshes right now
-    if (mesh->is_split) {
-      int localrc;
-      if(ESMC_LogDefault.MsgFoundError(ESMC_RC_ARG_VALUE,
-                                       "Getting element information isn't currently supported for a 2D Mesh containing elements with >4 nodes.",
-                                       ESMC_CONTEXT, &localrc)) throw localrc;
-    }
     
+
+    ////// Get ordered list of elems ////// 
+    std::vector<std::pair<int,MeshObj *> > sorted_elems;
+    sorted_elems.reserve(mesh->num_elems());
+
+    // Loop over elems
+    Mesh::iterator ei = mesh->elem_begin(), ee = mesh->elem_end();
+    for (; ei != ee; ++ei) {
+      MeshObj *elem = &(*ei);
+
+      // DON'T ONLY DO LOCAL, BECAUSE WE NEED TO BE ABLE TO OUTPUT
+      // NON-LOCAL/GHOST ELEMS
+      // // Only do local
+      // // if (!GetAttr(*elem).is_locally_owned()) continue;
+
+      // Don't do split elements
+      if (mesh->is_split && elem->get_id() > mesh->max_non_split_id) continue;
+      
+      // get data index
+      int index = elem->get_data_index();
+      
+      // Add to list
+      sorted_elems.push_back(std::make_pair(index, elem));      
+    }
+
+    // sort by data index
+    std::sort(sorted_elems.begin(), sorted_elems.end());
+ 
+
     ////// Get some handy information //////
-    int num_elems=mesh->num_elems();
     int orig_sdim=mesh->orig_spatial_dim;
+    int num_elems=sorted_elems.size();  // The number of elements is the number in the list
 
 
+       
     ////// Error check input arrays //////
 
     // If elemIds array exists, error check
@@ -2154,6 +2636,7 @@ void ESMCI_MeshGetElemCreateInfo(Mesh *mesh,
 
     // If elemTypes array exists, error check
     if (present(elemTypes)) {
+            
       // Error checking
       if (elemTypes->dimCount !=1) {
         int localrc;
@@ -2171,6 +2654,7 @@ void ESMCI_MeshGetElemCreateInfo(Mesh *mesh,
 
     // If elemConn array exists, error check
     if (present(elemConn)) {
+      
       // Error checking
       if (elemConn->dimCount !=1) {
         int localrc;
@@ -2178,19 +2662,11 @@ void ESMCI_MeshGetElemCreateInfo(Mesh *mesh,
           " elementConn array must be 1D ", ESMC_CONTEXT,  &localrc)) throw localrc;
       }
 
-      // Loop summing number of nodes per element
-      int num_elem_conn=0;
-      Mesh::iterator ei = mesh->elem_begin(), ee = mesh->elem_end();
-      for (; ei != ee; ++ei) {
-        MeshObj &elem = *ei;
-        
-        // Get topology of element
-        const ESMCI::MeshObjTopo *topo = ESMCI::GetMeshObjTopo(elem);
-        
-        // Add number of nodes for this elem to connection count
-        num_elem_conn += topo->num_nodes;
-      }
+      
+      // Get element conn count
+      int num_elem_conn=mesh->getOrigElemConnCount();
 
+      // Make sure input array is the correct size
       if (elemConn->extent[0] != num_elem_conn) {
         int localrc;
         if(ESMC_LogDefault.MsgFoundError(ESMC_RC_ARG_SIZE,
@@ -2228,7 +2704,7 @@ void ESMCI_MeshGetElemCreateInfo(Mesh *mesh,
 
     // If elemArea array exists, error check
     if (present(elemArea)) {
-
+      
       // Mask sure element mask is present
       MEField<> *elem_area=mesh->GetField("elem_area");
       if (!elem_area) {
@@ -2251,6 +2727,7 @@ void ESMCI_MeshGetElemCreateInfo(Mesh *mesh,
       }
     }
 
+    
     // If elemCoords array exists, error check
     if (present(elemCoords)) {
 
@@ -2277,26 +2754,6 @@ void ESMCI_MeshGetElemCreateInfo(Mesh *mesh,
     }
 
 
-
-    ////// Get ordered list of elems ////// 
-    std::vector<std::pair<int,MeshObj *> > sorted_elems;
-    sorted_elems.reserve(num_elems);
-
-    // Loop over elems
-    Mesh::iterator ei = mesh->elem_begin(), ee = mesh->elem_end();
-    for (; ei != ee; ++ei) {
-      MeshObj *elem = &(*ei);
-      
-      // get data index
-      int index = elem->get_data_index();
-      
-      // Add to list
-      sorted_elems.push_back(std::make_pair(index, elem));      
-    }
-
-    // sort by data index
-    std::sort(sorted_elems.begin(), sorted_elems.end());
-
     
     ////// Fill info in arrays using sorted_elems //////
 
@@ -2319,42 +2776,43 @@ void ESMCI_MeshGetElemCreateInfo(Mesh *mesh,
 
       // Get array into which to put types
       int *elemTypes_array=elemTypes->array;
-      
+
       // Loop through elems
       for (int i=0; i<sorted_elems.size(); i++) {
+
         // get element
         MeshObj *elem=sorted_elems[i].second;
 
-        // Get topology of elem
-        const ESMCI::MeshObjTopo *topo = ESMCI::GetMeshObjTopo(*elem);
+        // Get number of nodes around element
+        int num_nodes=mesh->getOrigElemNodesCount(elem);
         
         // Convert parametric dim and number of nodes to element type
-        elemTypes_array[i]=_num_nodes_to_elem_type(pdim, topo->num_nodes);
+        elemTypes_array[i]=_num_nodes_to_elem_type(pdim, num_nodes);          
       }
     }
-
- /* XMRKX */    
-
-    // If it was passed in, fill elementIds array
-    if (present(elemConn)) {
-      // Get array into which to put ids
-      int *elemConn_array=elemConn->array;
       
+    // If it was passed in, fill elemConn array
+    if (present(elemConn)) {
+
+      // Get array into which to put connection indices
+      int *elemConn_array=elemConn->array;
+            
       // Loop through elems
+      std::vector<MeshObj *> tmp_nodes;
       int j=0;
       for (int i=0; i<sorted_elems.size(); i++) {
-        // get element
+
+        // Get element
         MeshObj *elem=sorted_elems[i].second;
 
-        // Get topology of elem
-        const ESMCI::MeshObjTopo *topo = ESMCI::GetMeshObjTopo(*elem);
+        // Fill temporary vector with node connections
+        mesh->getOrigElemNodes(elem, tmp_nodes);
 
-        // Loop getting the indices of the nodes surrouding elem
-        for (int n = 0; n < topo->num_nodes; n++){
-          const MeshObj *node = elem->Relations[n].obj;
+        // Loop adding connection indices to array
+        for (MeshObj *node: tmp_nodes) {
           elemConn_array[j]=node->get_data_index()+1; // Add one because F90 node indices are base 1
           j++;
-        }
+        }        
       }
     }
 
@@ -2383,29 +2841,22 @@ void ESMCI_MeshGetElemCreateInfo(Mesh *mesh,
     // If it was passed in, fill elementArea array
     if (present(elemArea)) {
 
-      // Get element mask value field (presence of this is checked above)
-      MEField<> *elem_area=mesh->GetField("elem_area");
-
       // Get array into which to put types
       ESMC_R8 *elemArea_array=elemArea->array;
-      
-      // Loop through elems
+
+      // Loop through elements setting area
       for (int i=0; i<sorted_elems.size(); i++) {
         // get element
         MeshObj *elem=sorted_elems[i].second;
 
-        // Get elem's mask value
-        double *area=elem_area->data(*elem);
-        
-        // Set elem area in output array
-        elemArea_array[i]=*area;
+        // Set area in array
+        elemArea_array[i]=mesh->getOrigElemArea(elem);
       }
     }
 
-
     // If it was passed in, fill elemCoords array
     if (present(elemCoords)) {
-/* XMRKX */
+
       // Get pointer to mesh elem coords data
       MEField<> *elem_coords=mesh->GetField("elem_orig_coordinates");
       if (!elem_coords) {
@@ -2432,13 +2883,24 @@ void ESMCI_MeshGetElemCreateInfo(Mesh *mesh,
       }
     }
 
-  }catch(int localrc){
+  } catch(std::exception &x) {
+    // catch Mesh exception return code
+    if (x.what()) {
+      ESMC_LogDefault.MsgFoundError(ESMC_RC_INTNRL_BAD,
+                                          x.what(), ESMC_CONTEXT, rc);
+    } else {
+      ESMC_LogDefault.MsgFoundError(ESMC_RC_INTNRL_BAD,
+                                          "UNKNOWN", ESMC_CONTEXT, rc);
+    }
+
+    return;
+  } catch(int localrc){
     // catch standard ESMF return code
     ESMC_LogDefault.MsgFoundError(localrc, ESMCI_ERR_PASSTHRU, ESMC_CONTEXT, rc);
     return;
   } catch(...){
     ESMC_LogDefault.MsgFoundError(ESMC_RC_INTNRL_BAD,
-          " Caught unknown exception", ESMC_CONTEXT, rc);
+      "- Caught unknown exception", ESMC_CONTEXT, rc);
     return;
   }
   
@@ -2998,6 +3460,76 @@ void ESMCI_meshcreatenodedistgrid(Mesh **meshpp, DistGrid **node_distgrid, int *
 }
 
 
+void ESMCI_meshcreateedgedistgrid(Mesh **meshpp, DistGrid **edge_distgrid, int *rc) {
+#undef  ESMC_METHOD
+#define ESMC_METHOD "ESMCI_meshcreateedgedistgrid()"
+
+ int localrc;
+  
+  try {
+
+  // Initialize the parallel environment for mesh (if not already done)
+    {
+      ESMCI::Par::Init("MESHLOG", false /* use log */,VM::getCurrent(&localrc)->getMpi_c());
+      if (ESMC_LogDefault.MsgFoundError(localrc,ESMCI_ERR_PASSTHRU,ESMC_CONTEXT,NULL))
+        throw localrc;  // bail out with exception
+    }
+
+    Mesh *meshp = *meshpp;
+
+    // Get info from mesh
+    const std::vector<int>& edgeIds = meshp->getEdgeIds();
+    const std::vector<int>& edgeOwners = meshp->getEdgeOwners();
+
+    // Vector to hold owned ids
+    std::vector<int> ownedIds;
+    ownedIds.reserve(edgeIds.size());
+    
+    // Loop getting just owned ids
+    for (auto i=0; i<edgeOwners.size(); i++) {
+      if (edgeOwners[i] == Par::Rank()) {
+        ownedIds.push_back(edgeIds[i]);
+      }
+    }
+
+    // Get vector info
+    int ownedIdsSize = ownedIds.size();
+    int *ownedIdsData = (ownedIdsSize==0)?NULL:ownedIds.data();
+
+    // Call Distgrid creation
+    FTN_X(f_esmf_getmeshdistgrid)(edge_distgrid, &ownedIdsSize, ownedIdsData, &localrc);
+    if(ESMC_LogDefault.MsgFoundError(localrc,
+                                     ESMCI_ERR_PASSTHRU, ESMC_CONTEXT, NULL)) throw localrc;
+
+    
+  } catch(std::exception &x) {
+    // catch Mesh exception return code
+    if (x.what()) {
+      ESMC_LogDefault.MsgFoundError(ESMC_RC_INTNRL_BAD,
+                                          x.what(), ESMC_CONTEXT, rc);
+    } else {
+      ESMC_LogDefault.MsgFoundError(ESMC_RC_INTNRL_BAD,
+                                          "UNKNOWN", ESMC_CONTEXT, rc);
+    }
+
+    return;
+  } catch(int localrc){
+    // catch standard ESMF return code
+    ESMC_LogDefault.MsgFoundError(localrc, ESMCI_ERR_PASSTHRU, ESMC_CONTEXT, rc);
+    return;
+   } catch(...){
+    ESMC_LogDefault.MsgFoundError(ESMC_RC_INTNRL_BAD,
+      "- Caught unknown exception", ESMC_CONTEXT, rc);
+    return;
+  }
+
+
+  // Set return code
+  if (rc!=NULL) *rc = ESMF_SUCCESS;
+
+}
+
+
 void ESMCI_meshcreateelemdistgrid(Mesh **meshpp, DistGrid **elem_distgrid, int *rc) {
 #undef  ESMC_METHOD
 #define ESMC_METHOD "ESMCI_meshcreateelemdistgrid()"
@@ -3131,7 +3663,7 @@ void ESMCI_meshserialize(Mesh **meshpp,
 
 
     // Calc Size
-    int size = 7*sizeof(int)+
+    int size = 9*sizeof(int)+
                ESMF_RECONCILE_MESH_NUM_FIELDS*sizeof(int)+
                2*numSets*sizeof(UInt);
 
@@ -3171,6 +3703,12 @@ void ESMCI_meshserialize(Mesh **meshpp,
       if (mesh.is_split) *ip++ = 1;
       else *ip++ = 0;
       *ip++ = mesh.max_non_split_id;
+
+      if (mesh.getHasEdges()) *ip++ = 1;
+      else *ip++ = 0;
+
+      if (mesh.getHasEdgeCoords()) *ip++ = 1;
+      else *ip++ = 0;
     }
 
 
@@ -3298,6 +3836,9 @@ void ESMCI_meshdeserialize(Mesh **meshpp,
     int is_split=*ip++;
     int max_non_split_id=*ip++;
 
+    // Edge stuff
+    int hasEdgesInt=*ip++;
+    int hasEdgeCoordsInt=*ip++;
 
     // convert pointer
     uip=(UInt *)ip;
@@ -3341,7 +3882,7 @@ void ESMCI_meshdeserialize(Mesh **meshpp,
       }
 
     // Adjust offset
-      *offset += 7*sizeof(int)+ESMF_RECONCILE_MESH_NUM_FIELDS*sizeof(int)+
+      *offset += 9*sizeof(int)+ESMF_RECONCILE_MESH_NUM_FIELDS*sizeof(int)+
       nvalSetSizes.size()*sizeof(UInt)+nvalSetVals.size()*sizeof(UInt)+
       nvalSetObjSizes.size()*sizeof(UInt)+nvalSetObjVals.size()*sizeof(UInt);
 
@@ -3361,6 +3902,10 @@ void ESMCI_meshdeserialize(Mesh **meshpp,
 
     meshp->max_non_split_id=max_non_split_id;
 
+    // Edge info
+    if (hasEdgesInt == 1) meshp->setHasEdges();
+    if (hasEdgeCoordsInt == 1) meshp->setHasEdgeCoords();
+    
     //  printf(" is_split=%d mnsi=%d\n",meshp->is_split,meshp->max_non_split_id);
 
 
@@ -6484,21 +7029,21 @@ void ESMCI_meshcreate_easy_elems(Mesh **meshpp,
 } // meshcreate_easy_elems
 
 
-  // Fill nodeOwners list from nodeIds list using a DDir
-// node_ids and node_owners should both be allocated to the size of num_nodes
-void set_node_owners_wo_list(int num_nodes, int *node_ids, int *node_owners) {
+  // Fill objOwners list from objIds list using a DDir
+// obj_ids and obj_owners should both be allocated to the size of num_objs
+void get_owners_wo_list(int num_objs, int *obj_ids, int *obj_owners) {
   
   // Allocate structuress for DDir
   // TODO: we have to create seperate lists because of UInt, template DDir to get
   //       rid of this issue
   std::vector<UInt> gids;
-  gids.resize(num_nodes,0);
+  gids.resize(num_objs,0);
   std::vector<UInt> lids; 
-  lids.resize(num_nodes,0);
+  lids.resize(num_objs,0);
 
   // Fill gid list from input
-  for (int i=0; i<num_nodes; i++) {
-    gids[i]=(UInt)node_ids[i];
+  for (int i=0; i<num_objs; i++) {
+    gids[i]=(UInt)obj_ids[i];
   }
 
 
@@ -6556,8 +7101,8 @@ void set_node_owners_wo_list(int num_nodes, int *node_ids, int *node_owners) {
          }
        } else {
          // Set owner of gid before moving on
-         ThrowRequire(curr_pos < num_nodes);
-         node_owners[curr_pos]=curr_proc_best;
+         ThrowRequire(curr_pos < num_objs);
+         obj_owners[curr_pos]=curr_proc_best;
          
          // Move to next gid
          curr_pos++;
@@ -6576,9 +7121,9 @@ void set_node_owners_wo_list(int num_nodes, int *node_ids, int *node_owners) {
 
      // Set owner of last gid before moving on
      // (but first make sure list isn't empty) 
-     if (num_nodes > 0) {
-       ThrowRequire(curr_pos < num_nodes);
-       node_owners[curr_pos]=curr_proc_best;
+     if (num_objs > 0) {
+       ThrowRequire(curr_pos < num_objs);
+       obj_owners[curr_pos]=curr_proc_best;
      }
 
      // printf("Last curr_pos=%d gids.size()=%d\n",curr_pos,gids.size());

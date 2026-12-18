@@ -341,57 +341,16 @@ endif
 endif
 
 ifeq ($(ESMF_ABI),default)
-# start with 64-bit default for all architectures
+# start with 64-bit default
 export ESMF_ABI = 64
-
-ifeq ($(ESMF_OS),Linux)
-# default on Linux is 32-bit
+ifeq ($(ESMF_MACHINE),ia32)
+# ia32 is 32-bit
 export ESMF_ABI = 32
-ifeq ($(ESMF_MACHINE),ia64)
-# except for IA64
-export ESMF_ABI = 64
 endif
-ifeq ($(ESMF_MACHINE),x86_64)
-# and x86_64
-export ESMF_ABI = 64
-endif
-ifeq ($(ESMF_MACHINE),ppc64)
-# and ppc64
-export ESMF_ABI = 64
-endif
-ifeq ($(ESMF_MACHINE),ppc64le)
-# and ppc64 little endian
-export ESMF_ABI = 64
-endif
-endif
-
-ifeq ($(ESMF_OS),Darwin)
-# default on Darwin is 32-bit
+ifeq ($(ESMF_MACHINE),x86)
+# x86 is 32-bit
 export ESMF_ABI = 32
-ifeq ($(ESMF_MACHINE),x86_64)
-# except x86_64
-export ESMF_ABI = 64
 endif
-ifeq ($(ESMF_MACHINE),arm64)
-# and arm64
-export ESMF_ABI = 64
-endif
-endif
-
-ifeq ($(ESMF_OS),Cygwin)
-# default on Cygwin is 32-bit
-export ESMF_ABI = 32
-ifeq ($(ESMF_MACHINE),x86_64)
-# and x86_64
-export ESMF_ABI = 64
-endif
-endif
-
-ifeq ($(ESMF_OS),MinGW)
-# default on MinGW is 64-bit
-export ESMF_ABI = 64
-endif
-
 endif
 
 # by default ABISTRING is simply ABI
@@ -1740,23 +1699,30 @@ endif
 #-------------------------------------------------------------------------------
 # yaml-cpp C++ YAML API
 #-------------------------------------------------------------------------------
-ifeq ($(ESMF_YAMLCPP),internal)
+ESMF_YAMLCPP_LC := $(shell echo "$(ESMF_YAMLCPP)" | tr '[:upper:]' '[:lower:]')
+
+ifeq ($(ESMF_YAMLCPP_LC),off)
+$(error ESMF_YAMLCPP=OFF is no longer supported. See ESMF User's Guide for valid options.)
+endif
+
 ESMF_YAMLCPP_PRESENT = TRUE
+
+ifeq ($(ESMF_YAMLCPP_LC),internal)
+ESMF_CPPFLAGS        += -DYAML=ESMF_YAML
 ESMF_CXXCOMPILEPATHS += -I$(ESMF_DIR)/src/prologue/yaml-cpp/include
 ESMF_YAMLCPP_INCLUDE =
 ESMF_YAMLCPP_LIBPATH =
 ESMF_YAMLCPP_LIBS =
 endif
 
-ifeq ($(ESMF_YAMLCPP),standard)
-ESMF_YAMLCPP_PRESENT = TRUE
+ifeq ($(ESMF_YAMLCPP_LC),standard)
 ifneq ($(origin ESMF_YAMLCPP_LIBS), environment)
 ESMF_YAMLCPP_LIBS = -lyaml-cpp
 endif
 endif
 
 ifeq ($(ESMF_YAMLCPP_PRESENT),TRUE)
-ESMF_CPPFLAGS                += -DESMF_YAMLCPP=1 -DESMF_YAML=1
+ESMF_CPPFLAGS                += -DESMF_YAMLCPP=1
 ifdef ESMF_YAMLCPP_INCLUDE
 ESMF_CXXCOMPILEPATHSTHIRD    += -I$(ESMF_YAMLCPP_INCLUDE)
 ESMF_F90COMPILEPATHSTHIRD    += -I$(ESMF_YAMLCPP_INCLUDE)
@@ -2120,7 +2086,7 @@ ifeq ($(ESMF_TRACE_BUILD_SHARED),ON)
 ESMF_TRACE_LDPRELOAD := $(ESMF_LIBDIR)/libesmftrace_preload.$(ESMF_SL_SUFFIX)
 ESMF_PRELOADSCRIPT = $(ESMF_LIBDIR)/preload.sh
 
-ESMF_SL_PRELOAD_LIBLINKER = $(ESMF_CXXCOMPILER)
+ESMF_SL_PRELOAD_LIBLINKER = $(ESMF_CXXLINKER)
 ESMF_SL_PRELOAD_LIBOPTS = $(ESMF_CXXLINKOPTS)
 ESMF_SL_PRELOAD_LIBLIBS = $(ESMF_CXXLINKPATHS) $(ESMF_CXXLINKRPATHS) $(ESMF_CXXLINKLIBS)
 
@@ -2129,7 +2095,7 @@ ESMF_ENV_PRELOAD          = DYLD_INSERT_LIBRARIES
 ESMF_ENV_PRELOAD_DELIMIT  = ':'
 ifeq ($(ESMF_COMM),openmpi)
 # make sure to link in the Fortran MPI bindings
-ESMF_SL_PRELOAD_LIBLINKER = $(ESMF_F90COMPILER)
+ESMF_SL_PRELOAD_LIBLINKER = $(ESMF_F90LINKER)
 # and since we're using the F90 compiler as the linker, make sure to use link
 # options and libs appropriate for the F90 compiler instead of the C++ compiler
 ESMF_SL_PRELOAD_LIBOPTS = $(ESMF_F90LINKOPTS)
@@ -2423,6 +2389,7 @@ lib: info
 	@$(MAKE) build_libs
 	@$(MAKE) build_tracelibs
 	@$(MAKE) info_mk ESMF_CCOMPILEPATHS="$(ESMF_CCOMPILEPATHS) -I$(ESMF_CONFDIR)"
+	$(ESMF_DIR)/cmake/generate_config.py --esmfmkfile=$(ESMF_LIBDIR)/esmf.mk --template=$(ESMF_DIR)/cmake/ESMFConfig.cmake.in --outputdir=$(ESMF_LIBDIR)/cmake/ESMF
 	@echo "ESMF library built successfully on "`date`
 	@echo "To verify, build and run the unit and system tests with: $(MAKE) check"
 	@echo " or the more extensive: $(MAKE) all_tests"

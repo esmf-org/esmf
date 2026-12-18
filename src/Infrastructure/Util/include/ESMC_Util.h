@@ -1,7 +1,7 @@
 // $Id$
 //
 // Earth System Modeling Framework
-// Copyright (c) 2002-2025, University Corporation for Atmospheric Research,
+// Copyright (c) 2002-2026, University Corporation for Atmospheric Research,
 // Massachusetts Institute of Technology, Geophysical Fluid Dynamics
 // Laboratory, University of Michigan, National Centers for Environmental
 // Prediction, Los Alamos National Laboratory, Argonne National Laboratory,
@@ -126,7 +126,8 @@ enum ESMC_LogMsgType_Flag{
                 ESMC_LOGMSG_DEBUG=5,
                 ESMC_LOGMSG_JSON =6 };
 
-enum ESMC_MeshLoc_Flag {ESMC_MESHLOC_NODE=0,
+enum ESMC_MeshLoc_Flag {ESMC_MESHLOC_NODE=1,
+                        ESMC_MESHLOC_EDGE,
                         ESMC_MESHLOC_ELEMENT};
 
 enum ESMC_MeshStatus_Flag {ESMC_MESHSTATUS_UNINIT=0,
@@ -192,6 +193,11 @@ enum ESMC_TypeKind_Flag {ESMC_TYPEKIND_I1=1,
 
 enum ESMC_UnmappedAction_Flag {ESMC_UNMAPPEDACTION_ERROR=0,
                                ESMC_UNMAPPEDACTION_IGNORE};
+
+enum ESMC_DynamicMaskPredef_Flag {ESMC_DYNAMICMASKPREDEF_DST=0,
+                                  ESMC_DYNAMICMASKPREDEF_SRC,
+                                  ESMC_DYNAMICMASKPREDEF_SRCDST,
+                                  ESMC_DYNAMICMASKPREDEF_VOTE};
 
 
 #endif  // ESMC_UTIL_H
