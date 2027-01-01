@@ -51,7 +51,7 @@ dynamic = [ "version" ]
 [project.optional-dependencies]
 testing = [
     "pytest",
-    "pytest-json-report",
+    "pytest-ctrf-report>=0.1.4",
     "scipy",
 ]
 

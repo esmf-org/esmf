@@ -28,8 +28,8 @@ for NP in ${PE_COUNTS[@]}
 do
     REPORT="esmpy${VERSION}-petx${NP}.test"
     SUMMARY="esmpy${VERSION}-petx${NP}-summary.json"
-    COMMAND="${MPIEXEC} -np ${NP} python3 -m pytest -vs --json-report --json-report-summary"
-    COMMAND+=" --json-report-file ${SUMMARY} > $REPORT 2>&1"
+    COMMAND="${MPIEXEC} -np ${NP} python3 -m pytest -vs --ctrf-report=ctrf-report.json --json-report-summary"
+    COMMAND+=" --ctrf-report=${SUMMARY} > $REPORT 2>&1"
     echo "// esmpy ${VERSION} with PET count ${NP} summary" > ${SUMMARY}
     echo ${COMMAND}
     eval "${COMMAND}"
